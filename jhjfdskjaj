@@ -1,0 +1,836 @@
+
+#include <iostream>   // Для вывода текста в консоль
+#include <Windows.h>  // Для работы с функциями Windows
+#include <vector>     // Для создания динамических массивов
+#include <string>     // Для работы со строками
+#include <cstdlib>    // Для случайных чисел и system()
+#include <ctime>      // Для получения текущего времени
+#include <chrono>     // Для измерения времени
+#include <thread>     // Для задержки выполнения программы
+
+using namespace std;
+
+// =====================================================
+// 1. ОСНОВНЫЕ НАСТРОЙКИ ИГРЫ
+// =====================================================
+
+int maxCells = 112;          // Максимальная длина змейки
+int screenWidth = 60;        // Ширина окна консоли
+int screenHeight = 24;       // Высота окна консоли
+int moveDelay = 300;         // Задержка между движениями змейки (мс)
+int frameDelay = 1;          // Задержка между проверками клавиш
+int startLength = 3;         // Начальная длина змейки
+int startColumn = 6;         // Начальная координата змейки по X
+int startRow = 4;            // Начальная координата змейки по Y
+int pointsPerApple = 10;     // Количество очков за яблоко
+int applesPerObstacle = 5;   // Количество яблок до появления препятствия
+int movesPerRotation = 10;   // Количество ходов до поворота поля
+int textLeft = 2;            // Отступ текста слева
+int fieldLeft = 2;           // Отступ игрового поля слева
+int fieldTop = 7;            // Отступ игрового поля сверху
+
+// Маска для проверки нажатия клавиши
+int keyPressedMask = 0x8000;
+
+
+// =====================================================
+// 2. СОЗДАНИЕ СТРУКТУРЫ КООРДИНАТ
+// =====================================================
+
+// Point — структура, которая хранит координаты точки
+struct Point {
+    int column;  // Координата по горизонтали (X)
+    int row;     // Координата по вертикали (Y)
+};
+
+
+// =====================================================
+// 3. ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ИГРЫ
+// =====================================================
+
+int width = 14;   // Ширина игрового поля
+int height = 8;   // Высота игрового поля
+
+// Массив, в котором хранятся координаты частей змейки
+vector<Point> snake(maxCells);
+
+// Текущая длина змейки
+int snakeLength = startLength;
+
+// Координаты яблока
+Point food;
+
+// Массив координат препятствий
+vector<Point> obstacles;
+
+// Направление движения змейки
+// columnStep — движение по горизонтали
+// rowStep — движение по вертикали
+
+int columnStep = 1;  // Изначально змейка движется вправо
+int rowStep = 0;     // По вертикали не движется
+
+int apples = 0;      // Количество съеденных яблок
+int moves = 0;       // Количество сделанных ходов
+int score = 0;       // Количество набранных очков
+
+// Переключатель режима стен
+// true — стены есть, столкновение завершает игру
+// false — можно проходить через края поля
+bool walls = true;
+
+// Переменная, отвечающая за продолжение игры
+bool running = true;
+
+// Проверка предыдущего состояния клавиши B
+bool oldSwitchKey = false;
+
+// HANDLE — специальный тип Windows для обращения к консоли
+HANDLE console;
+
+
+// =====================================================
+// 4. ПРОВЕРКА, НАХОДИТСЯ ЛИ ЗМЕЙКА В УКАЗАННОЙ ТОЧКЕ
+// =====================================================
+
+bool isSnake(int column, int row) {
+
+    // Перебираем все части змейки
+    for (int partIndex = 0; partIndex < snakeLength; ++partIndex) {
+
+        // Проверяем совпадение координат
+        if (snake[partIndex].column == column &&
+            snake[partIndex].row == row) {
+
+            return true; // В этой точке находится змейка
+        }
+    }
+
+    return false; // Змейки в этой точке нет
+}
+
+
+// =====================================================
+// 5. ПРОВЕРКА НАЛИЧИЯ ПРЕПЯТСТВИЯ
+// =====================================================
+
+bool isObstacle(int column, int row) {
+
+    // Перебираем все существующие препятствия
+    for (int obstacleIndex = 0;
+         obstacleIndex < (int)obstacles.size();
+         ++obstacleIndex) {
+
+        // Сравниваем координаты препятствия с заданными
+        if (obstacles[obstacleIndex].column == column &&
+            obstacles[obstacleIndex].row == row) {
+
+            return true; // Препятствие найдено
+        }
+    }
+
+    return false; // Препятствия нет
+}
+
+
+// =====================================================
+// 6. ПОЛУЧЕНИЕ ВСЕХ СВОБОДНЫХ КЛЕТОК
+// =====================================================
+
+vector<Point> getFreeCells() {
+
+    // Создаём пустой массив свободных клеток
+    vector<Point> cells;
+
+    // Перебираем все строки игрового поля
+    for (int row = 0; row < height; ++row) {
+
+        // Перебираем все столбцы игрового поля
+        for (int column = 0; column < width; ++column) {
+
+            // Проверяем, что клетка не занята змейкой
+            // и в ней нет препятствия
+            if (!isSnake(column, row) &&
+                !isObstacle(column, row)) {
+
+                // Добавляем свободную клетку в массив
+                cells.push_back({ column, row });
+            }
+        }
+    }
+
+    // Возвращаем список свободных клеток
+    return cells;
+}
+
+
+// =====================================================
+// 7. РАЗМЕЩЕНИЕ ЯБЛОКА
+// =====================================================
+
+bool placeFood() {
+
+    // Создаём массив свободных клеток
+    vector<Point> cells;
+
+    // Получаем все свободные клетки
+    cells = getFreeCells();
+
+    // Если свободных клеток нет
+    if (cells.empty()) {
+        return false;
+    }
+
+    // Выбираем случайную свободную клетку
+    food = cells[rand() % cells.size()];
+
+    return true; // Яблоко успешно размещено
+}
+
+
+// =====================================================
+// 8. СОЗДАНИЕ ПРЕПЯТСТВИЯ
+// =====================================================
+
+void placeObstacle() {
+
+    // Получаем список свободных клеток
+    vector<Point> cells;
+    cells = getFreeCells();
+
+    // Если свободных клеток почти не осталось
+    if (cells.size() <= 1) {
+        return;
+    }
+
+    // Выбираем случайную клетку и добавляем препятствие
+    obstacles.push_back(cells[rand() % cells.size()]);
+}
+
+
+// =====================================================
+// 9. ПОВОРОТ КООРДИНАТ ОДНОЙ ТОЧКИ
+// =====================================================
+
+void rotatePoint(Point& point, int oldHeight) {
+
+    // Сохраняем старую координату X
+    int oldColumn;
+    oldColumn = point.column;
+
+    // Вычисляем новую координату X
+    point.column = oldHeight - 1 - point.row;
+
+    // Вычисляем новую координату Y
+    point.row = oldColumn;
+}
+
+
+// =====================================================
+// 10. ПОВОРОТ ИГРОВОГО ПОЛЯ
+// =====================================================
+
+void rotateField() {
+
+    // Временная переменная для хранения направления
+    int oldColumnStep;
+
+    // Поворачиваем все части змейки
+    for (int partIndex = 0;
+         partIndex < snakeLength;
+         ++partIndex) {
+
+        rotatePoint(snake[partIndex], height);
+    }
+
+    // Поворачиваем все препятствия
+    for (int obstacleIndex = 0;
+         obstacleIndex < (int)obstacles.size();
+         ++obstacleIndex) {
+
+        rotatePoint(obstacles[obstacleIndex], height);
+    }
+
+    // Поворачиваем яблоко
+    rotatePoint(food, height);
+
+    // Сохраняем старое направление движения по X
+    oldColumnStep = columnStep;
+
+    // Меняем направление движения после поворота
+    columnStep = -rowStep;
+    rowStep = oldColumnStep;
+
+    // Меняем ширину и высоту игрового поля местами
+    swap(width, height);
+}
+
+
+// =====================================================
+// 11. РАЗМЕЩЕНИЕ ОДНОГО СИМВОЛА НА ЭКРАНЕ
+// =====================================================
+
+void putSymbol(vector<char>& screen,
+               int column, int row, char symbol) {
+
+    // Проверяем, что координаты находятся внутри экрана
+    if (column >= 0 && column < screenWidth &&
+        row >= 0 && row < screenHeight) {
+
+        // Записываем символ в нужную позицию массива
+        screen[row * screenWidth + column] = symbol;
+    }
+}
+
+
+// =====================================================
+// 12. ВЫВОД ТЕКСТА НА ЭКРАН
+// =====================================================
+
+void putText(vector<char>& screen,
+             int column, int row, string message) {
+
+    // Перебираем все символы сообщения
+    for (int symbolIndex = 0;
+         symbolIndex < (int)message.size();
+         ++symbolIndex) {
+
+        // Выводим каждый символ по очереди
+        putSymbol(screen,
+                  column + symbolIndex,
+                  row,
+                  message[symbolIndex]);
+    }
+}
+
+
+// =====================================================
+// 13. ОТОБРАЖЕНИЕ ИНФОРМАЦИИ ОБ ИГРЕ
+// =====================================================
+
+void drawInfo(vector<char>& screen) {
+
+    // Номер строки, на которой будет находиться текст
+    int textRow = 0;
+
+    // Название игры
+    putText(screen, textLeft, textRow, "=== SNAKE GAME ===");
+
+    // Инструкция по управлению
+    putText(screen, textLeft, ++textRow, "W A S D - movement");
+
+    // Информация о переключении режима стен
+    putText(screen, textLeft, ++textRow, "B - switch wall mode");
+
+    // Информация о выходе из игры
+    putText(screen, textLeft, ++textRow, "ESC - exit");
+
+    // Вывод текущего количества очков
+    putText(screen, textLeft, ++textRow,
+            "Score: " + to_string(score));
+}
+
+
+// =====================================================
+// 14. ОПРЕДЕЛЕНИЕ СИМВОЛА В ИГРОВОЙ КЛЕТКЕ
+// =====================================================
+
+char getCellSymbol(int column, int row) {
+
+    // По умолчанию клетка пустая
+    char symbol = ' ';
+
+    // Если координаты совпадают с яблоком
+    if (food.column == column && food.row == row) {
+        symbol = '*'; // Отображаем яблоко
+    }
+
+    // Если в клетке находится препятствие
+    if (isObstacle(column, row)) {
+        symbol = 'X'; // Отображаем препятствие
+    }
+
+    // Проверяем все части змейки
+    for (int partIndex = 0;
+         partIndex < snakeLength;
+         ++partIndex) {
+
+        // Проверяем координаты каждой части
+        if (snake[partIndex].column == column &&
+            snake[partIndex].row == row) {
+
+            // Если это голова змейки
+            if (partIndex == 0) {
+                symbol = 'O';
+            }
+            else {
+                // Если это тело змейки
+                symbol = 'o';
+            }
+        }
+    }
+
+    // Возвращаем найденный символ
+    return symbol;
+}
+
+
+// =====================================================
+// 15. ОТРИСОВКА ИГРОВОГО ПОЛЯ
+// =====================================================
+
+void drawField(vector<char>& screen) {
+
+    // Рисуем верхнюю и нижнюю границы поля
+    for (int column = 0; column < width + 2; ++column) {
+
+        // Верхняя граница
+        putSymbol(screen,
+                  fieldLeft + column,
+                  fieldTop,
+                  '#');
+
+        // Нижняя граница
+        putSymbol(screen,
+                  fieldLeft + column,
+                  fieldTop + height + 1,
+                  '#');
+    }
+
+    // Перебираем строки игрового поля
+    for (int row = 0; row < height; ++row) {
+
+        // Рисуем левую границу
+        putSymbol(screen,
+                  fieldLeft,
+                  fieldTop + row + 1,
+                  '#');
+
+        // Рисуем правую границу
+        putSymbol(screen,
+                  fieldLeft + width + 1,
+                  fieldTop + row + 1,
+                  '#');
+
+        // Перебираем столбцы игрового поля
+        for (int column = 0; column < width; ++column) {
+
+            // Получаем символ клетки и выводим его
+            putSymbol(screen,
+                      fieldLeft + column + 1,
+                      fieldTop + row + 1,
+                      getCellSymbol(column, row));
+        }
+    }
+}
+
+
+// =====================================================
+// 16. ВЫВОД ВСЕЙ ИГРОВОЙ КАРТЫ В КОНСОЛЬ
+// =====================================================
+
+void drawMap() {
+
+    // Создаём массив символов для хранения изображения игры
+    // screenWidth * screenHeight — размер экрана
+    // Все клетки изначально заполняются пробелами
+    vector<char> screen(screenWidth * screenHeight, ' ');
+
+    // COORD — тип Windows для хранения координат X и Y
+    // position — координаты начала вывода строки
+    COORD position;
+
+    // DWORD — целочисленный тип Windows размером 4 байта
+    // written — количество выведенных символов
+    DWORD written;
+
+    // Добавляем информацию об игре в массив
+    drawInfo(screen);
+
+    // Рисуем игровое поле, змейку, яблоко и препятствия
+    drawField(screen);
+
+    // Перебираем все строки экрана
+    for (int row = 0; row < screenHeight; ++row) {
+
+        // Устанавливаем координаты вывода
+        // X = 0 — начало строки
+        // Y = row — номер текущей строки
+        position = { 0, (SHORT)row };
+
+        // Функция Windows для вывода символов в консоль
+        WriteConsoleOutputCharacterA(
+
+            console, // Окно консоли
+
+            screen.data() + row * screenWidth,
+            // Адрес начала текущей строки массива
+
+            screenWidth, // Количество символов в строке
+
+            position, // Координаты начала вывода
+
+            &written // Адрес переменной для записи результата
+        );
+    }
+}
+
+
+// =====================================================
+// 17. ПРОВЕРКА НАЖАТИЯ КЛАВИШИ
+// =====================================================
+
+bool isKeyPressed(int key) {
+
+    // GetAsyncKeyState проверяет состояние клавиши
+    // keyPressedMask позволяет определить, нажата ли она
+    return (GetAsyncKeyState(key) & keyPressedMask) != 0;
+}
+
+
+// =====================================================
+// 18. ИЗМЕНЕНИЕ НАПРАВЛЕНИЯ ДВИЖЕНИЯ
+// =====================================================
+
+void setDirection(int newColumnStep, int newRowStep) {
+
+    // Проверяем, что змейка не разворачивается назад
+    if (newColumnStep != -columnStep ||
+        newRowStep != -rowStep) {
+
+        // Устанавливаем новое направление по горизонтали
+        columnStep = newColumnStep;
+
+        // Устанавливаем новое направление по вертикали
+        rowStep = newRowStep;
+    }
+}
+
+
+// =====================================================
+// 19. ОБРАБОТКА НАЖАТИЙ КЛАВИШ
+// =====================================================
+
+void readInput() {
+
+    // Состояние клавиши B в данный момент
+    bool newSwitchKey;
+
+    // Если нажата W — движение вверх
+    if (isKeyPressed('W')) {
+        setDirection(0, -1);
+    }
+
+    // Если нажата S — движение вниз
+    else if (isKeyPressed('S')) {
+        setDirection(0, 1);
+    }
+
+    // Если нажата A — движение влево
+    else if (isKeyPressed('A')) {
+        setDirection(-1, 0);
+    }
+
+    // Если нажата D — движение вправо
+    else if (isKeyPressed('D')) {
+        setDirection(1, 0);
+    }
+
+    // Проверяем, нажата ли клавиша B
+    newSwitchKey = isKeyPressed('B');
+
+    // Переключаем режим стен только при новом нажатии B
+    if (newSwitchKey && !oldSwitchKey) {
+
+        // Меняем true на false или false на true
+        walls = !walls;
+    }
+
+    // Запоминаем состояние клавиши B
+    oldSwitchKey = newSwitchKey;
+
+    // Если нажата ESC — завершаем игру
+    if (isKeyPressed(VK_ESCAPE)) {
+        running = false;
+    }
+}
+
+
+// =====================================================
+// 20. ПРОВЕРКА СТОЛКНОВЕНИЯ С ТЕЛОМ ЗМЕЙКИ
+// =====================================================
+
+bool hitBody(int column, int row, bool eating) {
+
+    // Запоминаем текущую длину змейки
+    int limit = snakeLength;
+
+    // Если змейка не ест яблоко,
+    // последняя клетка освободится при движении
+    if (!eating) {
+        --limit;
+    }
+
+    // Проверяем все части тела, кроме головы
+    for (int partIndex = 1; partIndex < limit; ++partIndex) {
+
+        // Сравниваем координаты новой головы с телом
+        if (snake[partIndex].column == column &&
+            snake[partIndex].row == row) {
+
+            return true; // Обнаружено столкновение
+        }
+    }
+
+    return false; // Столкновения нет
+}
+
+
+// =====================================================
+// 21. ДВИЖЕНИЕ ЗМЕЙКИ
+// =====================================================
+
+void moveSnake() {
+
+    // Переменная для новых координат головы
+    int column;
+    int row;
+
+    // Новая длина змейки
+    int newLength;
+
+    // Проверка, съела ли змейка яблоко
+    bool eating;
+
+    // Рассчитываем новую координату головы по X
+    column = snake[0].column + columnStep;
+
+    // Рассчитываем новую координату головы по Y
+    row = snake[0].row + rowStep;
+
+
+    // Если режим стен выключен
+    if (!walls) {
+
+        // Если змейка вышла за левую границу
+        if (column < 0) {
+            column = width - 1;
+        }
+
+        // Если змейка вышла за правую границу
+        if (column >= width) {
+            column = 0;
+        }
+
+        // Если змейка вышла за верхнюю границу
+        if (row < 0) {
+            row = height - 1;
+        }
+
+        // Если змейка вышла за нижнюю границу
+        if (row >= height) {
+            row = 0;
+        }
+    }
+
+    // Если стены включены и произошло столкновение с краем
+    else if (column < 0 || column >= width ||
+             row < 0 || row >= height) {
+
+        running = false; // Завершаем игру
+        return;          // Выходим из функции
+    }
+
+
+    // Проверяем, находится ли яблоко в новой позиции головы
+    eating = column == food.column && row == food.row;
+
+    // Проверяем столкновение с препятствием или телом
+    if (isObstacle(column, row) ||
+        hitBody(column, row, eating)) {
+
+        running = false; // Завершаем игру
+        return;
+    }
+
+    // Проверяем, не достигла ли змейка максимальной длины
+    if (eating && snakeLength >= maxCells) {
+
+        running = false;
+        return;
+    }
+
+    // Сохраняем текущую длину змейки
+    newLength = snakeLength;
+
+    // Если съедено яблоко, увеличиваем новую длину
+    if (eating) {
+        ++newLength;
+    }
+
+    // Передвигаем части тела змейки
+    // Каждая часть занимает место предыдущей
+    for (int partIndex = newLength - 1;
+         partIndex > 0;
+         --partIndex) {
+
+        snake[partIndex] = snake[partIndex - 1];
+    }
+
+    // Устанавливаем новые координаты головы
+    snake[0] = { column, row };
+
+
+    // Если змейка съела яблоко
+    if (eating) {
+
+        // Увеличиваем длину змейки
+        ++snakeLength;
+
+        // Увеличиваем количество съеденных яблок
+        ++apples;
+
+        // Добавляем очки
+        score += pointsPerApple;
+
+        // Каждые пять яблок создаём препятствие
+        if (apples % applesPerObstacle == 0) {
+            placeObstacle();
+        }
+
+        // Размещаем новое яблоко
+        // Если свободных клеток нет — завершаем игру
+        if (!placeFood()) {
+            running = false;
+            return;
+        }
+    }
+
+    // Увеличиваем количество сделанных ходов
+    ++moves;
+
+    // Каждые десять ходов поворачиваем игровое поле
+    if (moves % movesPerRotation == 0) {
+        rotateField();
+    }
+}
+
+
+// =====================================================
+// 22. ГЛАВНАЯ ФУНКЦИЯ ПРОГРАММЫ
+// =====================================================
+
+int main() {
+
+    // CONSOLE_CURSOR_INFO — информация о курсоре консоли
+    CONSOLE_CURSOR_INFO cursorInfo;
+
+    // COORD — координаты курсора
+    COORD position;
+
+    // Переменная для хранения времени последнего движения
+    chrono::steady_clock::time_point lastMove;
+
+    // Переменная для хранения текущего времени
+    chrono::steady_clock::time_point now;
+
+
+    // Получаем дескриптор окна консоли
+    console = GetStdHandle(STD_OUTPUT_HANDLE);
+
+    // Устанавливаем название окна
+    SetConsoleTitleA("Snake Game");
+
+    // Настраиваем генератор случайных чисел
+    srand((unsigned int)time(nullptr));
+
+
+    // Получаем текущие настройки курсора
+    GetConsoleCursorInfo(console, &cursorInfo);
+
+    // Делаем курсор невидимым
+    cursorInfo.bVisible = FALSE;
+
+    // Применяем новые настройки курсора
+    SetConsoleCursorInfo(console, &cursorInfo);
+
+
+    // Создаём начальное положение змейки
+    for (int partIndex = 0;
+         partIndex < startLength;
+         ++partIndex) {
+
+        // Каждая следующая часть находится левее предыдущей
+        snake[partIndex] = {
+            startColumn - partIndex,
+            startRow
+        };
+    }
+
+
+    // Создаём первое яблоко
+    // Если свободного места нет, завершаем программу
+    if (!placeFood()) {
+        return 0;
+    }
+
+
+    // Отображаем игровую карту
+    drawMap();
+
+    // Запоминаем время начала игры
+    lastMove = chrono::steady_clock::now();
+
+
+    // =================================================
+    // ОСНОВНОЙ ИГРОВОЙ ЦИКЛ
+    // =================================================
+
+    while (running) {
+
+        // Проверяем нажатия клавиш
+        readInput();
+
+        // Получаем текущее время
+        now = chrono::steady_clock::now();
+
+        // Проверяем, прошло ли достаточно времени для движения
+        if (chrono::duration_cast<chrono::milliseconds>(
+                now - lastMove).count() >= moveDelay) {
+
+            // Двигаем змейку
+            moveSnake();
+
+            // Обновляем время последнего движения
+            lastMove = now;
+
+            // Перерисовываем игровое поле
+            drawMap();
+        }
+
+        // Небольшая задержка, чтобы программа не нагружала процессор
+        this_thread::sleep_for(
+            chrono::milliseconds(frameDelay));
+    }
+
+
+    // =================================================
+    // ЗАВЕРШЕНИЕ ИГРЫ
+    // =================================================
+
+    // Устанавливаем курсор в нижнюю строку экрана
+    // Это нужно даже после поворота игрового поля
+    position = { 0, (SHORT)(screenHeight - 1) };
+
+    // Перемещаем курсор в заданную позицию
+    SetConsoleCursorPosition(console, position);
+
+    // Выводим сообщение об окончании игры и итоговый счёт
+    cout << "GAME OVER! Score: " << score << endl;
+
+    // Ожидаем нажатия клавиши перед закрытием окна
+    system("pause");
+
+    // Завершаем программу
+    return 0;
+}
